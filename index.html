@@ -1,0 +1,572 @@
+<style>
+  .voxel-figure-embed {
+    position: relative;
+    width: 100%;
+    min-height: 100vh;
+    overflow: hidden;
+    background: #050508;
+  }
+
+  .voxel-figure-embed svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+  }
+
+  .voxel-ctrl-bar {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(11, 11, 18, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: #EDE6D8;
+    user-select: none;
+  }
+
+  .voxel-ctrl-btn {
+    background: #FF2E7E;
+    border: 1px solid #FF2E7E;
+    color: #050508;
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    padding: 5px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    line-height: 1;
+    white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .voxel-ctrl-btn:hover {
+    background: #FFE853;
+    border-color: #FFE853;
+  }
+
+  .voxel-ctrl-btn.is-secondary {
+    background: rgba(56, 214, 255, 0.14);
+    border-color: rgba(56, 214, 255, 0.35);
+    color: #38D6FF;
+  }
+
+  .voxel-ctrl-btn.is-secondary:hover {
+    background: #38D6FF;
+    border-color: #38D6FF;
+    color: #050508;
+  }
+
+  .voxel-ctrl-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .voxel-ctrl-item input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 60px;
+    height: 3px;
+    background: rgba(255, 255, 255, 0.22);
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+  }
+
+  .voxel-ctrl-item input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #EDE6D8;
+    cursor: pointer;
+  }
+
+  .voxel-ctrl-item input[type="range"]::-moz-range-thumb {
+    width: 11px;
+    height: 11px;
+    border: none;
+    border-radius: 50%;
+    background: #EDE6D8;
+    cursor: pointer;
+  }
+
+  .voxel-tone-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #FF2E7E;
+    box-shadow: 0 0 10px rgba(255, 46, 126, 0.7);
+  }
+</style>
+
+<div class="voxel-figure-embed">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid meet" class="voxel-svg"></svg>
+
+  <div class="voxel-ctrl-bar">
+    <button type="button" class="voxel-ctrl-btn" data-act="toggle">PLAY</button>
+    <button type="button" class="voxel-ctrl-btn is-secondary" data-act="track">NEXT TRACK</button>
+    <label class="voxel-ctrl-item">
+      <span>REACT</span>
+      <input type="range" data-ctrl="gain" min="0.8" max="3.2" step="0.05" value="2.1">
+    </label>
+    <label class="voxel-ctrl-item">
+      <span>SCATTER</span>
+      <input type="range" data-ctrl="scatter" min="0.3" max="2.6" step="0.05" value="1.5">
+    </label>
+    <label class="voxel-ctrl-item">
+      <span>HUE</span>
+      <input type="range" data-ctrl="hue" min="0" max="360" value="0">
+    </label>
+    <span class="voxel-tone-swatch" title="Live Spectral Hue"></span>
+  </div>
+</div>
+
+<script>
+  (() => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const containers = document.querySelectorAll('.voxel-figure-embed');
+
+    // Curated public-domain / CC electronic & ambient tracks hosted on Wikimedia Commons (CORS-safe)
+    const onlineTracks = [
+      'https://upload.wikimedia.org/wikipedia/commons/e/e5/Beat_electronic.ogg',
+      'https://upload.wikimedia.org/wikipedia/commons/6/6b/Infraction_-_Planet_Nine.opus',
+      'https://upload.wikimedia.org/wikipedia/commons/8/88/Sappheiros_-_Universe.opus',
+      'https://upload.wikimedia.org/wikipedia/commons/a/a9/Dreamstate_Logic_-_Zero_Point_%28space_ambient%2C_dark_ambient%29.ogg'
+    ];
+
+    // Fallback harmonic grooves if browser or network blocks external streaming
+    const synthGrooves = [
+      { tempo: 145, notes: [110.0, 146.83, 164.81, 196.0, 220.0, 261.63, 293.66, 329.63, 392.0, 440.0] },
+      { tempo: 128, notes: [98.0, 130.81, 146.83, 174.61, 196.0, 246.94, 261.63, 329.63, 349.23, 392.0] }
+    ];
+
+    containers.forEach((container) => {
+      if (container.dataset.voxelInitialized) return;
+      container.dataset.voxelInitialized = 'true';
+
+      const svg = container.querySelector('.voxel-svg');
+      const toggleBtn = container.querySelector('[data-act="toggle"]');
+      const trackBtn = container.querySelector('[data-act="track"]');
+      const gainInput = container.querySelector('[data-ctrl="gain"]');
+      const scatterInput = container.querySelector('[data-ctrl="scatter"]');
+      const hueInput = container.querySelector('[data-ctrl="hue"]');
+      const toneSwatch = container.querySelector('.voxel-tone-swatch');
+
+      const state = {
+        playing: false,
+        trackIdx: 0,
+        gain: 2.1,
+        scatter: 1.5,
+        baseHueOffset: 0,
+        noteHue: 0,
+        targetNoteHue: 0,
+        time: 0,
+        mx: 0,
+        my: 0,
+        smx: 0,
+        smy: 0,
+        bass: 0,
+        mid: 0,
+        high: 0,
+        prevEnergy: 0,
+        transientPunch: 0
+      };
+
+      const evaluateBustField = (nx, ny) => {
+        const dxH = (nx - 0.51) / 0.23;
+        const dyH = (ny - 0.31) / 0.24;
+        const craniumDist = Math.hypot(dxH, dyH);
+        const headDepth = Math.max(0, 1 - craniumDist * craniumDist);
+
+        const noseDist = Math.hypot((nx - 0.72) / 0.085, (ny - 0.36) / 0.065);
+        const noseBump = Math.max(0, 1 - noseDist * noseDist) * 0.58;
+
+        const browDist = Math.hypot((nx - 0.67) / 0.12, (ny - 0.27) / 0.035);
+        const browBump = Math.max(0, 1 - browDist * browDist) * 0.36;
+
+        const eyeDist = Math.hypot((nx - 0.66) / 0.055, (ny - 0.31) / 0.028);
+        const eyeSocket = Math.max(0, 1 - eyeDist * eyeDist) * 0.42;
+
+        const jawDist = Math.hypot((nx - 0.62) / 0.14, (ny - 0.48) / 0.11);
+        const jawDepth = Math.max(0, 1 - jawDist * jawDist) * 0.78;
+
+        const earDist = Math.hypot((nx - 0.34) / 0.045, (ny - 0.36) / 0.075);
+        const earDepth = Math.max(0, 1 - earDist * earDist) * 0.45;
+        const earCanal = Math.hypot((nx - 0.345) / 0.02, (ny - 0.365) / 0.035);
+        const earRecess = Math.max(0, 1 - earCanal * earCanal) * 0.48;
+
+        const neckDx = (nx - 0.44) / 0.13;
+        const neckDy = (ny - 0.62) / 0.18;
+        const neckDepth = ny >= 0.44 ? Math.max(0, 1 - neckDx * neckDx - neckDy * neckDy * 0.45) * 0.82 : 0;
+
+        const shDx = (nx - 0.44) / 0.44;
+        const shDy = (ny - 0.88) / 0.24;
+        const shoulderDepth = ny >= 0.64 ? Math.max(0, 1 - shDx * shDx - shDy * shDy) * 0.92 : 0;
+
+        const inGrooveRange = ny >= 0.48 && 0.78 >= ny;
+        const neckGroove = inGrooveRange ? Math.exp(-Math.pow((nx - (0.48 + (ny - 0.55) * 0.32)) / 0.035, 2)) * 0.32 : 0;
+
+        const rawDepth = Math.max(
+          headDepth + noseBump + browBump + jawDepth + earDepth - eyeSocket - earRecess,
+          neckDepth - neckGroove,
+          shoulderDepth
+        );
+
+        return Math.min(1.25, Math.max(0, rawDepth));
+      };
+
+      const cols = 68;
+      const rows = 68;
+      const cellSpan = 1000 / cols;
+      const voxels = [];
+
+      const colIdx = Array.from({ length: cols }, (_, i) => i);
+      const rowIdx = Array.from({ length: rows }, (_, i) => i);
+
+      rowIdx.forEach((r) => {
+        colIdx.forEach((c) => {
+          const nx = (c + 0.5) / cols;
+          const ny = (r + 0.5) / rows;
+          const d = evaluateBustField(nx, ny);
+
+          const hash = Math.abs(Math.sin(c * 12.9898 + r * 78.233) * 43758.5453) % 1;
+          const hash2 = Math.abs(Math.sin(c * 93.989 + r * 17.133) * 29413.719) % 1;
+          const isSolid = d >= 0.14;
+          const isScatter = !isSolid && d >= 0.015 && hash > (0.86 - d * 3.2);
+          const isOuterDust = !isSolid && !isScatter && hash > 0.978;
+
+          if (!isSolid && !isScatter && !isOuterDust) return;
+
+          const dx = evaluateBustField(nx + 0.014, ny) - evaluateBustField(nx - 0.014, ny);
+          const dy = evaluateBustField(nx, ny + 0.014) - evaluateBustField(nx, ny - 0.014);
+          const lightDot = Math.max(-0.45, Math.min(0.65, dx * 3.8 - dy * 2.2));
+
+          const baseHue = (332 - nx * 135 + ny * 28 + 360) % 360;
+          const lightness = isSolid
+            ? Math.max(16, Math.min(72, 24 + d * 36 + lightDot * 28))
+            : Math.max(22, Math.min(64, 34 + hash * 26));
+
+          const restScale = isSolid
+            ? (0.4 + hash2 * 0.66)
+            : (0.26 + hash2 * 0.56);
+
+          const sizePolarity = hash2 >= 0.45 ? 1 : -1;
+
+          const rect = document.createElementNS(ns, 'rect');
+          rect.setAttribute('rx', '1.2');
+          svg.appendChild(rect);
+
+          voxels.push({
+            el: rect,
+            gx: c * cellSpan,
+            gy: r * cellSpan,
+            nx,
+            ny,
+            depth: d,
+            baseHue,
+            lightness,
+            restScale,
+            sizePolarity,
+            isSolid,
+            isDust: isOuterDust || isScatter,
+            scatterAngle: hash * Math.PI * 2,
+            scatterMag: isOuterDust ? (28 + hash2 * 52) : (isScatter ? (14 + hash2 * 30) : (4 + hash2 * 14)),
+            phase: hash2 * Math.PI * 2 + nx * 4.5,
+            bin: (c + r) % 64
+          });
+        });
+      });
+
+      let ctx = null;
+      let analyser = null;
+      let freqData = null;
+      let audioEl = null;
+      let mediaSrc = null;
+      let synthTimer = null;
+      let synthActive = false;
+      let stepCount = 0;
+
+      const startSynthFallback = () => {
+        if (synthActive) return;
+        synthActive = true;
+        const groove = synthGrooves[state.trackIdx % synthGrooves.length];
+        const scale = groove.notes;
+
+        const playStep = () => {
+          if (!state.playing || !ctx) return;
+          const now = ctx.currentTime;
+
+          if (stepCount % 4 === 0) {
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(142, now);
+            osc.frequency.exponentialRampToValueAtTime(35, now + 0.19);
+            g.gain.setValueAtTime(0.6, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+            osc.connect(g);
+            g.connect(analyser);
+            osc.start(now);
+            osc.stop(now + 0.26);
+          }
+
+          const noteIdx = (stepCount * 3 + Math.floor(stepCount / 4)) % scale.length;
+          const midOsc = ctx.createOscillator();
+          const midGain = ctx.createGain();
+          midOsc.type = 'triangle';
+          midOsc.frequency.setValueAtTime(scale[noteIdx] * 2, now);
+          midGain.gain.setValueAtTime(0.24, now);
+          midGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+          midOsc.connect(midGain);
+          midGain.connect(analyser);
+          midOsc.start(now);
+          midOsc.stop(now + 0.19);
+
+          if (stepCount % 2 === 1) {
+            const hiOsc = ctx.createOscillator();
+            const hiGain = ctx.createGain();
+            hiOsc.type = 'square';
+            hiOsc.frequency.setValueAtTime(4600 + (stepCount % 4) * 1200, now);
+            hiGain.gain.setValueAtTime(0.09, now);
+            hiGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.05);
+            hiOsc.connect(hiGain);
+            hiGain.connect(analyser);
+            hiOsc.start(now);
+            hiOsc.stop(now + 0.055);
+          }
+
+          stepCount += 1;
+        };
+
+        playStep();
+        synthTimer = setInterval(playStep, groove.tempo);
+      };
+
+      const stopSynthFallback = () => {
+        synthActive = false;
+        if (synthTimer) {
+          clearInterval(synthTimer);
+          synthTimer = null;
+        }
+      };
+
+      const ensureAudio = () => {
+        if (!ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          ctx = new AC();
+          analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          // Low smoothing (0.48) + wide dynamic range for hyper-sensitive transient snapping
+          analyser.smoothingTimeConstant = 0.48;
+          analyser.minDecibels = -88;
+          analyser.maxDecibels = -18;
+          freqData = new Uint8Array(analyser.frequencyBinCount);
+          analyser.connect(ctx.destination);
+
+          audioEl = new Audio();
+          audioEl.crossOrigin = 'anonymous';
+          audioEl.loop = true;
+          audioEl.src = onlineTracks[state.trackIdx];
+
+          audioEl.addEventListener('error', () => {
+            startSynthFallback();
+          });
+
+          try {
+            mediaSrc = ctx.createMediaElementSource(audioEl);
+            mediaSrc.connect(analyser);
+          } catch (e) {
+            startSynthFallback();
+          }
+        }
+        if (ctx.state === 'suspended') ctx.resume();
+      };
+
+      const startPlayback = () => {
+        ensureAudio();
+        state.playing = true;
+        toggleBtn.textContent = 'PAUSE';
+        stopSynthFallback();
+
+        if (audioEl) {
+          const p = audioEl.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => startSynthFallback());
+          }
+        } else {
+          startSynthFallback();
+        }
+      };
+
+      const stopPlayback = () => {
+        state.playing = false;
+        toggleBtn.textContent = 'PLAY';
+        if (audioEl) audioEl.pause();
+        stopSynthFallback();
+      };
+
+      toggleBtn.addEventListener('click', () => {
+        if (!state.playing) startPlayback();
+        else stopPlayback();
+      });
+
+      trackBtn.addEventListener('click', () => {
+        state.trackIdx = (state.trackIdx + 1) % onlineTracks.length;
+        stepCount = 0;
+        ensureAudio();
+        stopSynthFallback();
+        if (audioEl) {
+          audioEl.src = onlineTracks[state.trackIdx];
+        }
+        startPlayback();
+      });
+
+      gainInput.addEventListener('input', (e) => {
+        state.gain = Number(e.target.value);
+      });
+
+      scatterInput.addEventListener('input', (e) => {
+        state.scatter = Number(e.target.value);
+      });
+
+      hueInput.addEventListener('input', (e) => {
+        state.baseHueOffset = Number(e.target.value);
+      });
+
+      container.addEventListener('pointermove', (e) => {
+        const rect = container.getBoundingClientRect();
+        state.mx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+        state.my = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+      }, { passive: true });
+
+      container.addEventListener('pointerleave', () => {
+        state.mx = 0;
+        state.my = 0;
+      });
+
+      const animate = () => {
+        state.time += 0.02;
+        const t = state.time;
+
+        state.smx += (state.mx - state.smx) * 0.07;
+        state.smy += (state.my - state.smy) * 0.07;
+
+        let rawBass = 0;
+        let rawMid = 0;
+        let rawHigh = 0;
+        let peakBin = 0;
+        let peakVal = 0;
+
+        if (analyser && state.playing) {
+          analyser.getByteFrequencyData(freqData);
+
+          Array.from({ length: 10 }, (_, b) => b).forEach((b) => { rawBass += freqData[b]; });
+          rawBass = Math.pow(rawBass / (10 * 255), 0.78) * state.gain;
+
+          Array.from({ length: 34 }, (_, m) => m + 10).forEach((m) => {
+            const v = freqData[m];
+            rawMid += v;
+            if (v > peakVal) {
+              peakVal = v;
+              peakBin = m;
+            }
+          });
+          rawMid = Math.pow(rawMid / (34 * 255), 0.78) * state.gain;
+
+          Array.from({ length: 56 }, (_, h) => h + 44).forEach((h) => { rawHigh += freqData[h]; });
+          rawHigh = Math.pow(rawHigh / (56 * 255), 0.72) * state.gain;
+
+          // Real-time spectral centroid / dominant pitch tracking -> drives instant hue shifts on every musical tone
+          if (peakVal > 28) {
+            state.targetNoteHue = ((peakBin - 10) * 27 + peakVal * 0.85) % 360;
+          }
+
+          // Transient onset detector: fires an instant shockwave punch whenever energy spikes
+          const totalEnergy = rawBass * 0.5 + rawMid * 0.35 + rawHigh * 0.15;
+          const delta = Math.max(0, totalEnergy - state.prevEnergy);
+          state.prevEnergy = totalEnergy * 0.75 + state.prevEnergy * 0.25;
+          state.transientPunch = Math.max(state.transientPunch * 0.76, delta * 2.6);
+
+          const diff = ((state.targetNoteHue - state.noteHue + 540) % 360) - 180;
+          state.noteHue = (state.noteHue + diff * 0.28 + 360) % 360;
+        } else {
+          rawBass = 0.14 + Math.sin(t * 2.0) * 0.06;
+          rawMid = 0.12 + Math.cos(t * 1.6) * 0.05;
+          rawHigh = 0.1 + Math.sin(t * 3.0) * 0.05;
+          state.transientPunch *= 0.85;
+          state.noteHue = (t * 18) % 360;
+        }
+
+        // Fast snappy attack (0.48) so every drum hit & synth note registers immediately
+        state.bass += (rawBass - state.bass) * 0.48;
+        state.mid += (rawMid - state.mid) * 0.42;
+        state.high += (rawHigh - state.high) * 0.52;
+
+        const globalHueShift = (state.noteHue + state.baseHueOffset) % 360;
+        const swatchHue = Math.round((332 + globalHueShift) % 360);
+        toneSwatch.style.background = `hsl(${swatchHue}, 88%, 58%)`;
+        toneSwatch.style.boxShadow = `0 0 14px hsl(${swatchHue}, 88%, 58%)`;
+
+        const punch = state.transientPunch;
+
+        voxels.forEach((v) => {
+          const rawBin = freqData && state.playing ? freqData[v.bin] / 255 : 0;
+          const binVal = freqData && state.playing ? Math.pow(rawBin, 0.75) * state.gain : state.mid;
+          const waveRipple = Math.sin(t * 3.8 + v.phase);
+
+          // Hyper-sensitive voxel scaling: snaps large (up to 1.72x) or tiny (0.12x) on transients
+          const sizeSwing = (binVal * 0.88 + state.bass * 0.48 + punch * 0.65) * v.sizePolarity + waveRipple * 0.2;
+          const scaleFactor = Math.max(0.12, Math.min(1.72, v.restScale + sizeSwing));
+          const sz = Math.max(1.4, cellSpan * scaleFactor);
+
+          // Explosive radial & swirl scatter on beats and high-frequency transients
+          const depthPush = v.depth * (state.bass * 54 + punch * 38);
+          const scatterImpulse = v.scatterMag * state.scatter * (0.2 + state.high * 2.1 + binVal * 0.85 + punch * 1.1);
+          const swirlAngle = v.scatterAngle + t * (v.isDust ? 1.35 : 0.55);
+          const scatterX = Math.cos(swirlAngle) * scatterImpulse;
+          const scatterY = Math.sin(swirlAngle) * scatterImpulse;
+
+          const ox = (v.nx - 0.5) * depthPush + scatterX + state.smx * (14 + v.depth * 30);
+          const oy = (v.ny - 0.5) * depthPush + scatterY + state.smy * (12 + v.depth * 24);
+
+          const cx = v.gx + (cellSpan - sz) * 0.5 + ox;
+          const cy = v.gy + (cellSpan - sz) * 0.5 + oy;
+
+          const h = Math.round((v.baseHue + globalHueShift + binVal * 34 + punch * 22) % 360);
+          const s = v.isSolid ? 88 : 94;
+          const l = Math.min(86, Math.max(14, Math.round(v.lightness + (scaleFactor - 0.68) * 28 + binVal * 20 + punch * 14)));
+
+          v.el.setAttribute('x', cx.toFixed(1));
+          v.el.setAttribute('y', cy.toFixed(1));
+          v.el.setAttribute('width', sz.toFixed(1));
+          v.el.setAttribute('height', sz.toFixed(1));
+          v.el.setAttribute('fill', `hsl(${h}, ${s}%, ${l}%)`);
+          if (v.isDust) {
+            v.el.setAttribute('opacity', Math.min(1, 0.35 + state.high * 1.1 + punch * 0.4).toFixed(2));
+          }
+        });
+
+        requestAnimationFrame(animate);
+      };
+
+      animate();
+    });
+  })();
+</script>
